@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1,user-scalable=no">
+<title>SPACE DEFENDER</title>
+<style>
+*{box-sizing:border-box}
+body{background:#000;color:#00ff00;text-align:center;font-family:monospace;margin:0;padding:8px}
+h1{font-size:25px;margin:10px}
+button{background:#000;color:#00ff00;border:2px solid #00ff00;padding:12px 18px;margin:5px;font:bold 15px monospace}
+button:active{background:#00ff00;color:#000}
+canvas{display:block;width:100%;max-width:500px;height:auto;margin:8px auto;border:2px solid #00ff00;image-rendering:pixelated;touch-action:none}
+.hidden{display:none}
+#info{display:flex;justify-content:space-around;max-width:500px;margin:auto;padding:8px}
+.controls button{width:90px;font-size:22px}
+</style>
+</head>
+<body>
+
+<h1>SPACE DEFENDER</h1>
+<p>VERSION 4.1</p>
+
+<div id="menu">
+<button onclick="startGame()">START GAME</button><br>
+<button onclick="difficultyMenu()">DIFFICULTY</button>
+<button onclick="scoresMenu()">HIGH SCORES</button>
+</div>
+
+<div id="difficulty" class="hidden">
+<h2>DIFFICULTY</h2>
+<button onclick="setDifficulty('EASY')">EASY</button>
+<button onclick="setDifficulty('NORMAL')">NORMAL</button>
+<button onclick="setDifficulty('HARD')">HARD</button>
+<p id="difficultyText">NORMAL</p>
+<button onclick="menu()">BACK</button>
+</div>
+
+<div id="scores" class="hidden">
+<h2>HIGH SCORES</h2>
+<div id="scoreList"></div>
+<button onclick="menu()">BACK</button>
+</div>
+
+<div id="gameScreen" class="hidden">
+<div id="info">
+<span>SCORE: <b id="score">0</b></span>
+<span>LIVES: <b id="lives">3</b></span>
+</div>
+<canvas id="game" width="400" height="520"></canvas>
+<p id="status">DESTROY THE ENEMIES!</p>
+<div class="controls">
+<button id="left">◀</button>
+<button onclick="pauseGame()">PAUSE</button>
+<button id="right">▶</button>
+</div>
+</div>
+
+<div id="gameOver" class="hidden">
+<h2>GAME OVER</h2>
+<p>SCORE: <span id="finalScore">0</span></p>
+<button onclick="startGame()">RESTART</button>
+<button onclick="menu()">MENU</button>
+</div>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+ctx.imageSmoothingEnabled=false;
+
+let score=0,lives=3,difficulty="NORMAL";
+let player,bullets,enemies,enemyBullets,powerups,boss;
+let running=false,paused=false,frame=0;
+let left=false,right=false;
+let nextBoss=1000,miniDone=false;
+let invincible=0,rapid=0,shield=0;
+let animation=0,spawnTimer=0,bossCooldown=0;
+
+const screens=["menu","difficulty","scores","gameScreen","gameOver"];
+
+function show(id){
+ screens.forEach(x=>document.getElementById(x).classList.add("hidden"));
+ document.getElementById(id).classList.remove("hidden");
+}
+
+function menu(){
+ running=false;
+ cancelAnimationFrame(animation);
+ show("menu");
+}
+
+function difficultyMenu(){show("difficulty")}
+
+function setDifficulty(v){
+ difficulty=v;
+ document.getElementById("difficultyText").textContent=v;
+}
+
+function scoresMenu(){
+ let a=JSON.parse(localStorage.getItem("spaceScores")||"[]");
+ document.getElementById("scoreList").innerHTML=
+ a.length?a.map((v,i)=>"<p>"+(i+1)+". "+v+"</p>").join(""):"<p>NO SCORES</p>";
+ show("scores");
+}
+
+function startGame(){
+ cancelAnimationFrame(animation);
+ show("gameScreen");
+
+ score=0;lives=3;frame=0;
+ bullets=[];enemies=[];enemyBullets=[];powerups=[];
+ boss=null;nextBoss=1000;miniDone=false;
+ invincible=0;rapid=0;shield=0;
+ spawnTimer=0;bossCooldown=0;
+ left=false;right=false;paused=false;
+
+ player={x:200,y:475};
+ running=true;
+
+ updateInfo();
+ document.getElementById("status").textContent="DESTROY THE ENEMIES!";
+ loop();
+}
+
+function updateInfo(){
+ document.getElementById("score").textContent=score;
+ document.getElementById("lives").textContent=lives;
+}
+
+function say(t){
+ document.getElementById("status").textContent=t;
+}
+
+function drawPlayer(){
+ if(invincible>0&&Math.floor(frame/5)%2===0)return;
+
+ ctx.fillStyle="#00ff00";
+ ctx.fillRect(player.x-4,player.y-17,8,24);
+ ctx.fillRect(player.x-12,player.y,24,7);
+ ctx.fillRect(player.x-20,player.y+7,40,5);
+
+ if(shield>0){
+  ctx.strokeStyle="#00ff00";
+  ctx.strokeRect(player.x-25,player.y-23,50,43);
+ }
+}
+
+function createEnemy(type,x,y){
+ let base=difficulty==="EASY"?1.3:difficulty==="HARD"?2:1.6;
+ let progression=Math.min(score/2500,1.5);
+ base+=progression;
+
+ enemies.push({
+  type,x,y,
+  hp:type==="TANK"?4:type==="SHOOTER"?2:1,
+  maxHp:type==="TANK"?4:type==="SHOOTER"?2:1,
+  speed:base+(score<500?0:Math.random()*1.2),
+  dx:type==="ZIGZAG"?2.5:0,
+  shoot:60+Math.random()*100,
+  phase:Math.random()*6
+ });
+}
+
+function spawnWave(){
+ let choice=Math.random();
+
+ if(score<600){
+  for(let i=0;i<3;i++)
+   createEnemy("NORMAL",70+i*130,-20-i*35);
+ }else if(score<1200){
+  if(choice<0.55){
+   for(let i=0;i<3;i++)
+    createEnemy("NORMAL",70+i*130,-20-i*35);
+  }else{
+   createEnemy("ZIGZAG",200,-20);
+   createEnemy("NORMAL",90,-90);
+  }
+ }else if(choice<0.3){
+  for(let i=0;i<4;i++)
+   createEnemy("ZIGZAG",45+i*100,-20-i*15);
+ }else{
+  let type=choice<0.65?"SHOOTER":"TANK";
+  createEnemy(type,50+Math.random()*300,-20);
+  createEnemy("NORMAL",80,-90);
+  createEnemy("NORMAL",320,-90);
+ }
+}
+
+function spawnMiniBoss(){
+ boss={
+  type:"MINI",x:200,y:65,w:72,h:35,
+  hp:12,maxHp:12,dx:2,shoot:75
+ };
+ say("MINI BOSS INCOMING!");
+}
+
+function spawnMainBoss(){
+ boss={
+  type:"MAIN",x:200,y:70,w:120,h:55,
+  hp:55,maxHp:55,dx:2,shoot:55
+ };
+ say("MAIN BOSS INCOMING!");
+}
+
+function drawEnemy(e){
+ ctx.fillStyle="#00ff00";
+
+ if(e.type==="ZIGZAG"){
+  ctx.fillRect(e.x-4,e.y-13,8,26);
+  ctx.fillRect(e.x-13,e.y-4,26,8);
+ }else if(e.type==="SHOOTER"){
+  ctx.fillRect(e.x-13,e.y-10,26,20);
+  ctx.fillRect(e.x-5,e.y+8,10,9);
+  ctx.fillStyle="#000";
+  ctx.fillRect(e.x-8,e.y-4,5,5);
+  ctx.fillRect(e.x+3,e.y-4,5,5);
+ }else if(e.type==="TANK"){
+  ctx.fillRect(e.x-16,e.y-13,32,26);
+  ctx.fillRect(e.x-9,e.y-18,18,5);
+  ctx.fillStyle="#000";
+  ctx.fillRect(e.x-10,e.y-5,6,6);
+  ctx.fillRect(e.x+4,e.y-5,6,6);
+ }else{
+  ctx.fillRect(e.x-10,e.y-10,20,20);
+  ctx.fillRect(e.x-15,e.y-4,5,12);
+  ctx.fillRect(e.x+10,e.y-4,5,12);
+ }
+}
+
+function drawBoss(){
+ if(!boss)return;
+
+ ctx.fillStyle="#00ff00";
+
+ if(boss.type==="MINI"){
+  ctx.fillRect(boss.x-25,boss.y-14,50,28);
+  ctx.fillRect(boss.x-38,boss.y-7,13,18);
+  ctx.fillRect(boss.x+25,boss.y-7,13,18);
+ }else{
+  ctx.fillRect(boss.x-55,boss.y-23,110,46);
+  ctx.fillRect(boss.x-70,boss.y-12,15,28);
+  ctx.fillRect(boss.x+55,boss.y-12,15,28);
+  ctx.fillRect(boss.x-35,boss.y+23,20,8);
+  ctx.fillRect(boss.x+15,boss.y+23,20,8);
+ }
+
+ ctx.fillStyle="#000";
+ ctx.fillRect(boss.x-27,boss.y-7,12,10);
+ ctx.fillRect(boss.x+15,boss.y-7,12,10);
+
+ let width= boss.type==="MINI"?100:200;
+ ctx.fillStyle="#00ff00";
+ ctx.fillRect(200-width/2,15,width,7);
+ ctx.fillStyle="#000";
+ ctx.fillRect(200-width/2,15,width,7);
+ ctx.fillStyle="#00ff00";
+ ctx.fillRect(200-width/2,15,width*boss.hp/boss.maxHp,7);
+
+ ctx.font="12px monospace";
+ ctx.textAlign="center";
+ ctx.fillText(boss.type==="MINI"?"MINI BOSS":"MAIN BOSS",200,37);
+}
+
+function draw(){
+ ctx.clearRect(0,0,400,520);
+
+ drawPlayer();
+
+ ctx.fillStyle="#00ff00";
+ bullets.forEach(b=>ctx.fillRect(b.x-2,b.y,4,10));
+
+ enemies.forEach(drawEnemy);
+ enemyBullets.forEach(b=>ctx.fillRect(b.x-3,b.y,6,10));
+
+ powerups.forEach(p=>{
+  ctx.strokeStyle="#00ff00";
+  ctx.strokeRect(p.x-8,p.y-8,16,16);
+  ctx.font="12px monospace";
+  ctx.textAlign="center";
+  ctx.fillText(p.type==="RAPID"?"R":p.type==="SHIELD"?"S":"L",p.x,p.y+4);
+ });
+
+ drawBoss();
+
+ if(paused){
+  ctx.fillStyle="#00ff00";
+  ctx.font="25px monospace";
+  ctx.textAlign="center";
+  ctx.fillText("PAUSED",200,260);
+ }
+}
+
+function shootEnemy(e){
+ let dx=player.x-e.x;
+ let dy=player.y-e.y;
+ let length=Math.sqrt(dx*dx+dy*dy)||1;
+ enemyBullets.push({
+  x:e.x,y:e.y+10,
+  dx:dx/length*(1.1+Math.min(score/1500,1)),
+  dy:dy/length*(1.8+Math.min(score/1200,1.5))
+ });
+}
+
+function bossAttack(){
+ if(!boss)return;
+
+ if(boss.type==="MINI"){
+  for(let i=-1;i<=1;i++){
+   enemyBullets.push({
+    x:boss.x,y:boss.y+15,
+    dx:i*1.5,dy:3
+   });
+  }
+ }else{
+  for(let i=-2;i<=2;i++){
+   enemyBullets.push({
+    x:boss.x,y:boss.y+20,
+    dx:i*1.4,dy:3.5
+   });
+  }
+ }
+}
+
+function loseLife(){
+ if(invincible>0)return;
+
+ if(shield>0){
+  shield=0;
+  invincible=60;
+  say("SHIELD DESTROYED!");
+  return;
+ }
+
+ lives--;
+ invincible=85;
+ updateInfo();
+
+ if(lives<=0)endGame();
+}
+
+function destroyEnemy(e){
+ score+=e.type==="TANK"?30:e.type==="SHOOTER"?20:10;
+
+ if(Math.random()<0.13){
+  let types=["RAPID","SHIELD","LIFE"];
+  powerups.push({
+   x:e.x,y:e.y,type:types[Math.floor(Math.random()*3)]
+  });
+ }
+}
+
+function update(){
+ if(paused)return;
+ frame++;
+
+ if(left)player.x-=5;
+ if(right)player.x+=5;
+ player.x=Math.max(22,Math.min(378,player.x));
+
+ // Automatic player shooting
+ if(frame%(rapid>0?7:15)===0){
+  bullets.push({x:player.x,y:player.y-15});
+ }
+
+ // Enemy waves
+ spawnTimer--;
+ if(spawnTimer<=0){
+  spawnWave();
+  spawnTimer=Math.max(42,150-Math.floor(score/30));
+ }
+
+ // Bosses
+ if(!boss&&!miniDone&&score>=300)spawnMiniBoss();
+ if(!boss&&miniDone&&score>=nextBoss)spawnMainBoss();
+
+ // Player bullets
+ bullets.forEach(b=>b.y-=8);
+ bullets=bullets.filter(b=>b.y>0);
+
+ // Enemy movement and attacks
+ enemies.forEach(e=>{
+  e.y+=e.speed;
+
+  if(e.type==="ZIGZAG"){
+   e.phase+=0.08;
+   e.x+=Math.sin(e.phase)*3;
+  }
+
+  if(e.type==="SHOOTER"){
+   e.shoot--;
+   if(e.shoot<=0&&e.y>0){
+    shootEnemy(e);
+    e.shoot=110;
+   }
+  }
+
+  if(e.y>510){
+   e.hp=0;
+   loseLife();
+  }
+ });
+
+ enemies=enemies.filter(e=>e.hp>0);
+
+ // Boss movement and attack
+ if(boss){
+  boss.x+=boss.dx;
+  if(boss.x<boss.w/2||boss.x>400-boss.w/2)boss.dx*=-1;
+
+  boss.shoot--;
+  if(boss.shoot<=0){
+   bossAttack();
+   boss.shoot=boss.type==="MINI"?65:40;
+  }
+ }
+
+ // Enemy bullets
+ enemyBullets.forEach(b=>{
+  b.x+=b.dx;
+  b.y+=b.dy;
+ });
+ enemyBullets=enemyBullets.filter(b=>b.y<530&&b.x>-10&&b.x<410);
+
+ // Player bullet collisions
+ for(let i=bullets.length-1;i>=0;i--){
+  let b=bullets[i],hit=false;
+
+  if(boss&&Math.abs(b.x-boss.x)<boss.w/2&&Math.abs(b.y-boss.y)<boss.h/2){
+   boss.hp--;
+   hit=true;
+
+   if(boss.hp<=0){
+    let type=boss.type;
+    boss=null;
+
+    if(type==="MINI"){
+     score+=150;
+     miniDone=true;
+     say("MINI BOSS DEFEATED +150");
+    }else{
+     score+=500;
+     nextBoss+=2000;
+     say("MAIN BOSS DEFEATED +500");
+    }
+   }
+  }
+
+  if(!hit){
+   for(let j=enemies.length-1;j>=0;j--){
+    let e=enemies[j];
+    if(Math.abs(b.x-e.x)<17&&Math.abs(b.y-e.y)<15){
+     e.hp--;
+     hit=true;
+     if(e.hp<=0){
+      destroyEnemy(e);
+      enemies.splice(j,1);
+     }
+     break;
+    }
+   }
+  }
+
+  if(hit)bullets.splice(i,1);
+ }
+
+ // Enemy bullets hit player
+ for(let i=enemyBullets.length-1;i>=0;i--){
+  let b=enemyBullets[i];
+  if(Math.abs(b.x-player.x)<16&&Math.abs(b.y-player.y)<17){
+   enemyBullets.splice(i,1);
+   loseLife();
+  }
+ }
+
+ // Enemy collision
+ for(let i=enemies.length-1;i>=0;i--){
+  let e=enemies[i];
+  if(Math.abs(e.x-player.x)<20&&Math.abs(e.y-player.y)<20){
+   enemies.splice(i,1);
+   loseLife();
+  }
+ }
+
+ // Boss collision
+ if(boss&&Math.abs(boss.x-player.x)<boss.w/2+12&&
+    Math.abs(boss.y-player.y)<boss.h/2+12){
+  loseLife();
+ }
+
+ // Powerups
+ powerups.forEach(p=>p.y+=2);
+
+ for(let i=powerups.length-1;i>=0;i--){
+  let p=powerups[i];
+
+  if(Math.abs(p.x-player.x)<22&&Math.abs(p.y-player.y)<22){
+   if(p.type==="RAPID"){rapid=600;say("RAPID FIRE!");}
+   if(p.type==="SHIELD"){shield=600;say("SHIELD ACTIVE!");}
+   if(p.type==="LIFE"){lives=Math.min(5,lives+1);say("EXTRA LIFE!");}
+   powerups.splice(i,1);
+  }
+ }
+
+ powerups=powerups.filter(p=>p.y<530);
+
+ if(rapid>0)rapid--;
+ if(shield>0)shield--;
+ if(invincible>0)invincible--;
+
+ updateInfo();
+}
+
+function loop(){
+ if(!running)return;
+ update();
+ draw();
+ if(running)animation=requestAnimationFrame(loop);
+}
+
+function pauseGame(){
+ if(!running)return;
+ paused=!paused;
+ say(paused?"PAUSED":"KEEP FIGHTING!");
+}
+
+function endGame(){
+ running=false;
+ cancelAnimationFrame(animation);
+
+ let list=JSON.parse(localStorage.getItem("spaceScores")||"[]");
+ list.push(score);
+ list.sort((a,b)=>b-a);
+ localStorage.setItem("spaceScores",JSON.stringify(list.slice(0,5)));
+
+ document.getElementById("finalScore").textContent=score;
+ show("gameOver");
+}
+
+document.addEventListener("keydown",e=>{
+ if(e.key==="ArrowLeft"||e.key.toLowerCase()==="a")left=true;
+ if(e.key==="ArrowRight"||e.key.toLowerCase()==="d")right=true;
+ if(e.key==="Escape")pauseGame();
+});
+
+document.addEventListener("keyup",e=>{
+ if(e.key==="ArrowLeft"||e.key.toLowerCase()==="a")left=false;
+ if(e.key==="ArrowRight"||e.key.toLowerCase()==="d")right=false;
+});
+
+function control(id,dir){
+ let b=document.getElementById(id);
+
+ b.addEventListener("pointerdown",e=>{
+  e.preventDefault();
+  if(dir==="left")left=true;
+  else right=true;
+ });
+
+ function release(){
+  if(dir==="left")left=false;
+  else right=false;
+ }
+
+ b.addEventListener("pointerup",release);
+ b.addEventListener("pointercancel",release);
+ b.addEventListener("pointerleave",release);
+}
+
+control("left","left");
+control("right","right");
+
+show("menu");
+</script>
+</body>
+</html>
